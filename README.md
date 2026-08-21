@@ -1,51 +1,100 @@
 # Employee Skill & Project Explorer
 
-A simple web application built with **Laravel 12** and **CognoDB Cloud** (a Neo4j-compatible graph database) that helps you answer one practical question:
+Employee Skill & Project Explorer is a small web application that helps answer a simple question:
 
-> *"Which employees have the skills this project needs?"*
+> **Which employees have the skills required for a project?**
 
-Instead of storing employees, skills and projects in separate relational tables, the application stores them as **nodes** in a graph and connects them with **relationships**. Every page is a live Cypher query traversing that graph.
+The application is built with **Laravel 12**, **Blade**, and **CognoDB Cloud**, a Neo4j-compatible graph database.
 
----
-
-## Overview
-
-The application lets a user:
-
-1. View all **employees**, their department, skills and projects
-2. Open an employee to see everything connected to them
-3. View all **projects** and the skills they require
-4. Click **"Find Matching Employees"** on any project — the app runs a multi-hop graph traversal and lists every employee whose skills match the project's requirements, sorted by coverage
-5. Browse **skills** and see which employees have them and which projects need them
-6. See the shape of the whole graph (node counts + relationship summary) on the dashboard
-
-Built with:
-
-- Laravel 12, PHP 8.2+, Blade templates
-- Bootstrap 5 (via CDN)
-- Official [Neo4j PHP client](https://github.com/neo4j-php/neo4j-php-client) talking Bolt to CognoDB Cloud
-- No MySQL for application data — the graph *is* the database
+Instead of storing employees, skills, and projects in separate relational tables, the application represents them as connected nodes in a graph. This makes it easier to explore relationships between employees, skills, departments, and projects.
 
 ---
 
-## Why a Graph Database?
+## What This Application Does
 
-A relational database can store employees, skills and projects, but queries involving many relationships become increasingly complicated as the number of connections grows.
+The application provides a simple interface to explore company employees and projects.
 
-CognoDB is useful here because the main questions are relationship-based:
+You can:
 
-- Which employees have the skills required by this project?
-- Which skills connect an employee to a project?
-- Which employees are connected through common skills?
-- Which projects need a particular skill?
+* View all employees and their basic information
+* See an employee's skills, department, and projects
+* View all projects and the skills they require
+* Find employees who match a project's required skills
+* Browse skills and see which employees have them
+* See which projects require a particular skill
+* View basic graph statistics from the dashboard
 
-Graph traversal makes these relationship queries natural and easy to express using Cypher.
+The main feature is **Find Matching Employees**, which uses a graph traversal to find employees who have the skills required by a selected project.
 
-This does **not** mean graph databases are always better than relational databases — for simple tabular data, SQL remains a great choice. This particular use case simply benefits from relationship traversal: what would require several `JOIN`s across multiple lookup tables in SQL is one short, readable `MATCH` pattern in Cypher.
+---
+
+## Why Use a Graph Database?
+
+This project uses a graph database because the main purpose of the application is to explore **relationships**.
+
+For example:
+
+```text
+Employee
+   ↓
+HAS_SKILL
+   ↓
+Skill
+   ↑
+REQUIRES_SKILL
+   ↑
+Project
+```
+
+This makes questions such as:
+
+* Which employees have the skills required by this project?
+* Which employees share the same skills?
+* Which projects require a specific skill?
+* What skills does an employee have?
+
+easy to express using Cypher.
+
+A relational database could also handle this data, but it would require several tables and joins. A graph database is a good fit for this particular relationship-focused use case.
+
+---
+
+## Technologies Used
+
+* **Laravel 12**
+* **PHP 8.2+**
+* **Blade**
+* **Bootstrap 5**
+* **CognoDB Cloud**
+* **Neo4j PHP Client**
+* **Cypher**
+* **Composer**
+
+There is no MySQL database for the application data. The employee, project, skill, and department data is stored in CognoDB.
 
 ---
 
 ## Data Model
+
+The application contains four main types of nodes:
+
+| Node       | Description                     |
+| ---------- | ------------------------------- |
+| Employee   | Company employee                |
+| Skill      | Technical or professional skill |
+| Project    | Company project                 |
+| Department | Employee's department           |
+
+Relationships:
+
+| Relationship     | Description                      |
+| ---------------- | -------------------------------- |
+| `HAS_SKILL`      | Employee has a skill             |
+| `WORKS_ON`       | Employee works on a project      |
+| `REQUIRES_SKILL` | Project requires a skill         |
+| `BELONGS_TO`     | Employee belongs to a department |
+
+### Graph Structure
 
 ```mermaid
 graph TD
@@ -55,44 +104,11 @@ graph TD
     Employee -->|BELONGS_TO| Department
 ```
 
-### Nodes
-
-| Node         | Properties                        | Meaning                          |
-|--------------|-----------------------------------|----------------------------------|
-| `Employee`   | `id`, `name`, `email`, `title`    | A person working in the company  |
-| `Skill`      | `id`, `name`                      | A technical skill                |
-| `Project`    | `id`, `name`, `description`       | A project that needs people      |
-| `Department` | `id`, `name`                      | An organizational unit           |
-
-### Relationships
-
-| Relationship                    | Direction                  | Meaning                              |
-|---------------------------------|----------------------------|--------------------------------------|
-| `[:HAS_SKILL]`                  | `Employee` → `Skill`       | The employee knows this skill        |
-| `[:WORKS_ON]`                   | `Employee` → `Project`     | The employee is assigned to it       |
-| `[:REQUIRES_SKILL]`             | `Project` → `Skill`        | The project needs this skill         |
-| `[:BELONGS_TO]`                 | `Employee` → `Department`  | The employee's department            |
-
-Because relationships are first-class citizens, questions like "who matches this project?" are answered by *walking* the graph instead of joining tables.
-
 ---
 
-## Main Queries Explained
+## Main Feature: Find Matching Employees
 
-All queries live in [`database/cypher/`](database/cypher/) and always use **parameters** (`$id`, `$projectId`) — user input is never concatenated into Cypher strings.
-
-### 1. Simple relationship query — get an employee's skills
-
-```cypher
-MATCH (e:Employee {id: $employeeId})-[:HAS_SKILL]->(s:Skill)
-RETURN s ORDER BY s.name
-```
-
-Reads like English: "find the employee with this id, follow their `HAS_SKILL` arrows, return the skills." No join tables needed.
-
-### 2. Multi-hop traversal — find employees matching a project
-
-This is the heart of the app (`GraphController::matchingEmployees`):
+The main query in the application finds employees who have skills required by a project.
 
 ```cypher
 MATCH (p:Project {id: $projectId})
@@ -102,15 +118,48 @@ RETURN e, d, collect(s) AS matchingSkills
 ORDER BY size(matchingSkills) DESC, e.name
 ```
 
-Step by step:
+In simple terms, the query does this:
 
 1. Find the selected project.
-2. Follow its `REQUIRES_SKILL` arrows backwards to skills, then follow those same skills backwards along `HAS_SKILL` to employees. Any employee reachable through this two-hop path has at least one required skill.
-3. Collect each employee's matching skills into one list and sort by best coverage.
+2. Find the skills required by that project.
+3. Find employees who have those skills.
+4. Count the matching skills.
+5. Show the employees with the highest number of matches first.
 
-In SQL this would need joins across `employees`, `skills`, `projects` plus two junction tables; here it is a single traversal pattern that stays readable no matter how many skills or employees exist.
+For example, if a project requires:
 
-### 3. Colleagues connected through shared skills
+```text
+Laravel
+React
+MySQL
+```
+
+and an employee has:
+
+```text
+Laravel
+React
+```
+
+the employee will have **2 matching skills out of 3**.
+
+This makes it easy to see which employees are the closest match for a project.
+
+---
+
+## Other Graph Queries
+
+### Employee Skills
+
+```cypher
+MATCH (e:Employee {id: $employeeId})-[:HAS_SKILL]->(s:Skill)
+RETURN s
+ORDER BY s.name
+```
+
+This gets all skills connected to an employee.
+
+### Shared Skills
 
 ```cypher
 MATCH (me:Employee {id: $employeeId})-[:HAS_SKILL]->(s:Skill)<-[:HAS_SKILL]-(other:Employee)
@@ -118,148 +167,308 @@ WHERE me <> other
 RETURN other.name AS colleague, collect(s.name) AS sharedSkills
 ```
 
-Two employees are connected if they share a skill node — again, pure traversal.
+This finds other employees who share skills with the selected employee.
 
----
+All queries are stored in:
 
-## Setup Instructions
-
-Requirements: PHP 8.2+, Composer.
-
-1. Clone the repository and enter the folder:
-
-   ```bash
-   git clone <your-repo-url>
-   cd <project-folder>
-   ```
-
-2. Install dependencies:
-
-   ```bash
-   composer install
-   ```
-
-3. Copy the environment file:
-
-   ```bash
-   cp .env.example .env
-   # Windows (PowerShell):
-   copy .env.example .env
-   ```
-
-4. Generate the Laravel app key:
-
-   ```bash
-   php artisan key:generate
-   ```
-
-5. Add your CognoDB credentials to `.env` (see next section).
-
-6. Seed the graph with sample data:
-
-   ```bash
-   php database/seed/cognodb_seed.php
-   ```
-
-   The script uses `MERGE` everywhere, so it is safe to run again — duplicates are never created. Add `--fresh` to wipe the graph first:
-
-   ```bash
-   php database/seed/cognodb_seed.php --fresh
-   ```
-
-7. Start the app:
-
-   ```bash
-   php artisan serve
-   ```
-
-8. Open http://127.0.0.1:8000
-
-> Note: Laravel still creates a tiny local SQLite file for sessions/cache (Laravel framework requirement). All application data lives in CognoDB.
-
----
-
-## CognoDB Setup
-
-1. Open [https://console.cognodb.com/](https://console.cognodb.com/)
-2. Create an account and sign in
-3. Create a free **C0 instance**
-4. Select your preferred region
-5. **Copy the generated password immediately** (it is shown only once)
-6. Copy the instance's **Bolt URI** (looks like `bolt+s://your-instance.databases.cognodb.cloud`)
-7. Put both values into your `.env`:
-
-   ```env
-   COGNODB_URI=bolt+s://your-instance.databases.cognodb.cloud
-   COGNODB_USERNAME=cognodb
-   COGNODB_PASSWORD=the-password-you-copied
-   ```
-
-8. Never commit credentials — `.env` is already listed in `.gitignore`. Only `.env.example` with placeholders belongs in the repository.
-
-If CognoDB cannot be reached, the app shows a friendly "graph database is currently unavailable" page and logs the real error instead of crashing.
-
----
-
-## Screenshots
-
-Screenshots live in [`screenshots/`](screenshots/). Suggested captures after running the app:
-
-| File                     | Page                                            |
-|--------------------------|-------------------------------------------------|
-| `dashboard.png`          | Dashboard with counts + relationship summary    |
-| `employees.png`          | Employees table                                 |
-| `employee-details.png`   | One employee with skills/projects               |
-| `projects.png`           | Projects cards                                  |
-| `matching-employees.png` | Matching Employees page (the multi-hop feature) |
-
----
-
-## Deployment
-
-The app is a standard Laravel application and only needs environment variables at deploy time — no secrets in code.
-
-Example using [Render](https://render.com) (free tier):
-
-1. Push this repository to GitHub.
-2. On Render, create a new **Web Service** from the repo.
-3. Environment: `PHP`, build command:
-   `composer install --no-dev --optimize-autoloader && php artisan key:generate`
-   start command:
-   `php artisan serve --host=0.0.0.0 --port=$PORT`
-4. Add environment variables in the Render dashboard:
-   - `APP_ENV=production`, `APP_DEBUG=false`
-   - `APP_KEY=` (generated during build)
-   - `COGNODB_URI`, `COGNODB_USERNAME`, `COGNODB_PASSWORD` (from your CognoDB console)
-5. Deploy — credentials come only from environment variables, never from committed files.
-
-Railway / Fly.io work the same way: set the same environment variables in their dashboards.
-
----
-
-## Project Structure
-
+```text
+database/cypher/
 ```
+
+User input is passed through Cypher parameters instead of being directly added to query strings.
+
+---
+
+# Getting Started
+
+## Requirements
+
+Before running the project, make sure you have:
+
+* PHP 8.2 or higher
+* Composer
+* Git
+* A CognoDB Cloud account
+
+---
+
+## 1. Clone the Project
+
+```bash
+git clone <your-repository-url>
+cd <project-folder>
+```
+
+---
+
+## 2. Install Dependencies
+
+```bash
+composer install
+```
+
+---
+
+## 3. Create the Environment File
+
+### Windows
+
+```bash
+copy .env.example .env
+```
+
+### Linux / macOS
+
+```bash
+cp .env.example .env
+```
+
+Then generate the Laravel application key:
+
+```bash
+php artisan key:generate
+```
+
+---
+
+# CognoDB Setup
+
+The application needs a CognoDB Cloud instance to store the graph data.
+
+1. Go to the CognoDB Cloud console.
+2. Create an account.
+3. Create a free C0 instance.
+4. Select your preferred region.
+5. Copy the database password when it is displayed.
+6. Copy the Bolt connection URI.
+
+Add the credentials to your `.env` file:
+
+```env
+COGNODB_URI=bolt+s://your-instance.databases.cognodb.cloud
+COGNODB_USERNAME=cognodb
+COGNODB_PASSWORD=your-password
+```
+
+Do not commit the real `.env` file to GitHub.
+
+---
+
+# Load Sample Data
+
+The project includes a sample data loader.
+
+Run:
+
+```bash
+php database/seed/cognodb_seed.php
+```
+
+The script uses `MERGE`, so running it multiple times will not create duplicate records.
+
+If you want to clear the existing graph and load the data again:
+
+```bash
+php database/seed/cognodb_seed.php --fresh
+```
+
+---
+
+# Run the Application
+
+Start Laravel:
+
+```bash
+php artisan serve
+```
+
+Open:
+
+```text
+http://127.0.0.1:8000
+```
+
+You should see the application dashboard.
+
+---
+
+# Application Pages
+
+### Dashboard
+
+Shows basic information about the graph, including:
+
+* Number of employees
+* Number of skills
+* Number of projects
+* Number of departments
+* Relationship information
+
+### Employees
+
+Displays employees with their:
+
+* Name
+* Email
+* Job title
+* Department
+* Skills
+
+### Employee Details
+
+Shows everything connected to a selected employee, including their:
+
+* Department
+* Skills
+* Projects
+* Shared skills with other employees
+
+### Projects
+
+Displays available projects and their required skills.
+
+### Matching Employees
+
+From a project, click:
+
+**Find Matching Employees**
+
+The application then searches the graph and displays employees based on how many required skills they have.
+
+### Skills
+
+Shows skills and their relationships with:
+
+* Employees
+* Projects
+
+---
+
+# Screenshots
+
+Screenshots of the application are stored in:
+
+```text
+screenshots/
+```
+
+Recommended screenshots:
+
+```text
+screenshots/
+├── dashboard.png
+├── employees.png
+├── employee-details.png
+├── projects.png
+└── matching-employees.png
+```
+
+---
+
+# Project Structure
+
+```text
 app/
-  Http/Controllers/
-    EmployeeController.php   # employees list + details
-    ProjectController.php    # projects list + details
-    SkillController.php      # skills list + details
-    GraphController.php      # dashboard + matching employees (multi-hop)
-  Services/
-    CognoDbService.php       # single place that talks to CognoDB
-  Exceptions/
-    GraphDatabaseException.php
+├── Http/
+│   └── Controllers/
+│       ├── EmployeeController.php
+│       ├── ProjectController.php
+│       ├── SkillController.php
+│       └── GraphController.php
+│
+├── Services/
+│   └── CognoDbService.php
+│
+└── Exceptions/
+    └── GraphDatabaseException.php
+
 config/
-  cognodb.php                # reads COGNODB_* env vars
+└── cognodb.php
+
 database/
-  seed/cognodb_seed.php      # idempotent sample data seeder
-  cypher/                    # documented parameterized queries
-resources/views/
-  layouts/dashboard.blade.php
-  dashboard.blade.php
-  employees/  projects/  skills/  errors/
-routes/web.php
+├── cypher/
+└── seed/
+    └── cognodb_seed.php
+
+resources/
+└── views/
+    ├── layouts/
+    ├── employees/
+    ├── projects/
+    ├── skills/
+    └── errors/
+
+routes/
+└── web.php
 ```
 
-Every controller calls `CognoDbService::run($cypher, $parameters)`; the service owns the connection, logging and error wrapping, so there is exactly one place where database access happens.
+`CognoDbService` is responsible for communicating with CognoDB. Controllers use this service instead of creating database connections themselves.
+
+This keeps the database logic in one place and makes the application easier to maintain.
+
+---
+
+# Error Handling
+
+If CognoDB is unavailable, the application does not expose the database error directly to the user.
+
+Instead, it shows a simple message such as:
+
+```text
+The graph database is currently unavailable.
+Please try again later.
+```
+
+The actual error is logged by the application for debugging.
+
+---
+
+# Deployment
+
+The application can be deployed to a cloud hosting provider that supports Laravel/PHP.
+
+For example:
+
+* Render
+* Railway
+* Fly.io
+
+The important environment variables are:
+
+```env
+APP_ENV=production
+APP_DEBUG=false
+APP_KEY=your-app-key
+
+COGNODB_URI=your-cognodb-uri
+COGNODB_USERNAME=cognodb
+COGNODB_PASSWORD=your-cognodb-password
+```
+
+The database credentials should always be stored as environment variables and should never be committed to the repository.
+
+---
+
+# Security Notes
+
+* `.env` is not committed to Git.
+* Database credentials are stored in environment variables.
+* Cypher queries use parameters.
+* User input is not directly concatenated into Cypher queries.
+* Database errors are logged instead of being displayed to users.
+
+---
+
+# Why This Project?
+
+This project demonstrates how a graph database can be used in a practical employee/project management scenario.
+
+The goal is not to show that graph databases replace relational databases. Instead, the project shows a situation where relationships are the main part of the problem.
+
+The **employee → skill → project** relationship makes graph traversal a natural solution.
+
+---
+
+# License
+
+This project is created for learning, demonstration, and portfolio purposes.
